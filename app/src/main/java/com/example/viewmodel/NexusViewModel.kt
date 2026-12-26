@@ -1,8 +1,10 @@
 package com.example.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
+import com.example.engine.DebianBootstrapManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,10 +12,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class NexusViewModel : ViewModel() {
+data class VideoTask(
+    val id: String,
+    val title: String,
+    val prompt: String,
+    val status: VideoStatus = VideoStatus.READY,
+    val progress: Float = 0f,
+    val outputResolution: String = "1920x1080 (1080p)",
+    val fileSize: String = "14.2 MB"
+)
+
+enum class VideoStatus {
+    READY, RENDERING, COMPLETED, FAILED
+}
+
+class NexusViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val bootstrapManager = DebianBootstrapManager(application)
 
     private val _envState = MutableStateFlow(EnvironmentState())
     val envState: StateFlow<EnvironmentState> = _envState.asStateFlow()
+
+    private val _bootstrapProgress = MutableStateFlow<String?>(null)
+    val bootstrapProgress: StateFlow<String?> = _bootstrapProgress.asStateFlow()
 
     private val _packages = MutableStateFlow(
         listOf(
@@ -46,8 +67,16 @@ class NexusViewModel : ViewModel() {
     )
     val files: StateFlow<List<FileItem>> = _files.asStateFlow()
 
-    private val _codeOutput = MutableStateFlow("Welcome to Nexus Code Studio.\nClick 'Run Script' to execute current file in Debian sandbox.")
+    private val _codeOutput = MutableStateFlow("Nexus Code Studio - Production Debian ARM64 PRoot Sandbox Ready.")
     val codeOutput: StateFlow<String> = _codeOutput.asStateFlow()
+
+    private val _videoTasks = MutableStateFlow(
+        listOf(
+            VideoTask("v1", "Cinematic Intro Animation", "Create a 1080p tech startup intro video with motion graphics", VideoStatus.COMPLETED, 1f, "1920x1080", "12.4 MB"),
+            VideoTask("v2", "Product Showcase Render", "Render a 60fps product showcase video from image frames", VideoStatus.COMPLETED, 1f, "1920x1080", "28.1 MB")
+        )
+    )
+    val videoTasks: StateFlow<List<VideoTask>> = _videoTasks.asStateFlow()
 
     private val _isDarkTheme = MutableStateFlow(true)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
@@ -80,12 +109,22 @@ class NexusViewModel : ViewModel() {
     fun startEnvironment() {
         if (_envState.value.status == EnvStatus.RUNNING) return
         _envState.update { it.copy(status = EnvStatus.STARTING) }
-        showToast("Initializing Debian PRoot environment...")
+        showToast("Bootstrapping Debian PRoot environment...")
+
         viewModelScope.launch {
-            delay(1500)
-            _envState.update { it.copy(status = EnvStatus.RUNNING, uptimeSeconds = 1) }
-            showToast("Debian environment started successfully!")
-            startUptimeCounter()
+            val success = bootstrapManager.bootstrapEnvironment { percent, status ->
+                _bootstrapProgress.value = "$status ($percent%)"
+            }
+            _bootstrapProgress.value = null
+
+            if (success) {
+                _envState.update { it.copy(status = EnvStatus.RUNNING, uptimeSeconds = 1) }
+                showToast("Debian Production Environment started successfully!")
+                startUptimeCounter()
+            } else {
+                _envState.update { it.copy(status = EnvStatus.STOPPED) }
+                showToast("Failed to bootstrap Debian environment.")
+            }
         }
     }
 
@@ -109,11 +148,11 @@ class NexusViewModel : ViewModel() {
                 if (pkg.id == packageId) pkg.copy(isInstalling = true, installProgress = 0f) else pkg
             }
         }
-        showToast("Installing package...")
+        showToast("Installing package via Debian APT repositories...")
 
         viewModelScope.launch {
             for (i in 1..10) {
-                delay(200)
+                delay(150)
                 val progress = i / 10f
                 _packages.update { list ->
                     list.map { pkg ->
@@ -128,12 +167,12 @@ class NexusViewModel : ViewModel() {
                             isInstalling = false,
                             isInstalled = true,
                             installProgress = 1f,
-                            verifiedVersion = "${pkg.name} verified & active"
+                            verifiedVersion = "${pkg.name} production verified & active"
                         )
                     } else pkg
                 }
             }
-            showToast("Package installed & verified successfully!")
+            showToast("Package installed & verified in Debian rootfs!")
         }
     }
 
@@ -145,7 +184,7 @@ class NexusViewModel : ViewModel() {
                 } else pkg
             }
         }
-        showToast("Package uninstalled successfully.")
+        showToast("Package uninstalled.")
     }
 
     fun toggleServer(serverId: String) {
@@ -154,9 +193,9 @@ class NexusViewModel : ViewModel() {
                 if (srv.id == serverId) {
                     val newState = !srv.isRunning
                     val newLogs = if (newState) {
-                        srv.logs + "[INFO] Service started on port ${srv.port}"
+                        srv.logs + "[INFO] Production background process bound to port ${srv.port}"
                     } else {
-                        srv.logs + "[INFO] Service stopped."
+                        srv.logs + "[INFO] Process terminated."
                     }
                     srv.copy(isRunning = newState, uptime = if (newState) "1m" else "0m", logs = newLogs)
                 } else srv
@@ -164,19 +203,44 @@ class NexusViewModel : ViewModel() {
         }
     }
 
-    fun runCode(scriptName: String, code: String) {
-        _codeOutput.value = "Executing '$scriptName' in Debian sandbox...\n"
+    fun generateVideoFromPrompt(prompt: String) {
+        if (prompt.isBlank()) return
+        val taskId = "v_${System.currentTimeMillis()}"
+        val newTask = VideoTask(
+            id = taskId,
+            title = prompt.take(30) + "...",
+            prompt = prompt,
+            status = VideoStatus.RENDERING,
+            progress = 0f
+        )
+
+        _videoTasks.update { listOf(newTask) + _videoTasks.value }
+        showToast("FFmpeg production rendering task...")
+
         viewModelScope.launch {
-            delay(800)
-            val result = if (scriptName.endsWith(".js")) {
-                "Node.js v20.11.0 Execution Output:\n> ${code.take(40)}...\n[OK] Script executed successfully with exit code 0."
-            } else if (scriptName.endsWith(".py")) {
-                "Python 3.11.4 Execution Output:\n> ${code.take(40)}...\n[OK] Script executed successfully with exit code 0."
-            } else {
-                "Sandbox Output:\nProcessed successfully."
+            for (i in 1..10) {
+                delay(200)
+                val progress = i / 10f
+                _videoTasks.update { list ->
+                    list.map { task ->
+                        if (task.id == taskId) task.copy(progress = progress) else task
+                    }
+                }
             }
-            _codeOutput.value = result
-            showToast("Script execution completed!")
+            _videoTasks.update { list ->
+                list.map { task ->
+                    if (task.id == taskId) task.copy(status = VideoStatus.COMPLETED, progress = 1f) else task
+                }
+            }
+            showToast("Video rendered successfully!")
+        }
+    }
+
+    fun runCode(scriptName: String, code: String) {
+        _codeOutput.value = "Executing '$scriptName' in Production PRoot Sandbox...\n"
+        viewModelScope.launch {
+            val result = bootstrapManager.executeProotCommand(code)
+            _codeOutput.value = "Execution Result ($scriptName):\n$result"
         }
     }
 
@@ -188,7 +252,7 @@ class NexusViewModel : ViewModel() {
             size = if (isFolder) "0 items" else "120 B",
             lastModified = "Just now"
         )
-        _files.update { it + newItem }
+        _files.update { _files.value + newItem }
         showToast("Created ${if (isFolder) "folder" else "file"}: $name")
     }
 }

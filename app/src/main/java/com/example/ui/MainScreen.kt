@@ -11,12 +11,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
 import com.example.ui.screens.*
+import com.example.viewmodel.GeminiChatViewModel
 import com.example.viewmodel.NexusViewModel
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Dashboard : Screen("dashboard", "Dashboard", Icons.Default.Dashboard)
     object LinuxEnv : Screen("linux", "Linux Env", Icons.Default.Terminal)
     object Packages : Screen("packages", "Packages", Icons.Default.Extension)
+    object Chat : Screen("chat", "AI Chat", Icons.Default.SmartToy)
+    object Video : Screen("video", "Video Studio", Icons.Default.Movie)
     object Files : Screen("files", "Files", Icons.Default.Folder)
     object Servers : Screen("servers", "Servers", Icons.Default.Storage)
     object Code : Screen("code", "Code Studio", Icons.Default.Code)
@@ -25,7 +28,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(viewModel: NexusViewModel) {
+fun MainScreen(viewModel: NexusViewModel, chatViewModel: GeminiChatViewModel) {
     var currentRoute by remember { mutableStateOf<String>("dashboard") }
 
     val envState by viewModel.envState.collectAsState()
@@ -49,6 +52,8 @@ fun MainScreen(viewModel: NexusViewModel) {
         Screen.Dashboard,
         Screen.LinuxEnv,
         Screen.Packages,
+        Screen.Chat,
+        Screen.Video,
         Screen.Files,
         Screen.Servers,
         Screen.Code,
@@ -107,6 +112,11 @@ fun MainScreen(viewModel: NexusViewModel) {
                     onInstall = { viewModel.installPackage(it) },
                     onUninstall = { viewModel.uninstallPackage(it) }
                 )
+                "chat" -> GeminiChatScreen(
+                    viewModel = chatViewModel,
+                    onNavigate = { currentRoute = it }
+                )
+                "video" -> VideoStudioScreen(viewModel = viewModel)
                 "files" -> FileManagerScreen(
                     files = files,
                     onCreateFile = { name, isFolder -> viewModel.addNewFile(name, isFolder) }
